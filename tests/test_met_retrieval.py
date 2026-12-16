@@ -1,5 +1,6 @@
 """Exercise retrieval and offline reuse with small local NetCDF files."""
 
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,6 +8,8 @@ from unittest.mock import patch
 
 import numpy as np
 import xarray as xr
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import Contrail_Age_France as age
 import EI_France as ei

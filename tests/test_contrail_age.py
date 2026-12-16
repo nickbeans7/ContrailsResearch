@@ -1,11 +1,14 @@
 """Offline checks for France lifetime reporting without ERA5 or CoCiP runs."""
 
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import Contrail_Age_France as age
 import EI_France as ei
