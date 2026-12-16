@@ -176,7 +176,7 @@ def run_fuel_batch() -> pd.DataFrame:
         "2022-10-02 02:00:00", "2022-10-02 02:46:00", periods=len(df)
     )
 
-    time_bounds = ("2022-10-02 02:00:00", "2022-10-02 20:00:00")
+    time_bounds = ("2022-10-02 02:00:00", "2022-10-02 14:00:00")
     met, rad = load_local_weather(time_bounds)
 
     params = {
