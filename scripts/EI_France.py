@@ -6,6 +6,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+if __package__:
+    from . import Khandelwal_plot as khandelwal
+else:
+    import Khandelwal_plot as khandelwal
+
 from pycontrails import Flight, JetA
 from pycontrails.datalib.ecmwf import ERA5
 from pycontrails.models.cocip import Cocip
@@ -315,10 +320,12 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
             (ax_n_ice, row[N_ICE_COLUMN]),
         ):
             ax.scatter(x_value, y_value, color=color, s=70, zorder=3)
+            align_left_of_point = ax is ax_nvpm and x_value > 15
             ax.annotate(
                 row["Fuel"],
                 (x_value, y_value),
-                xytext=label_offsets.get(row["Fuel"], (5, 4)),
+                xytext=(-5, 6) if align_left_of_point else label_offsets.get(row["Fuel"], (5, 4)),
+                ha="right" if align_left_of_point else "left",
                 textcoords="offset points",
                 fontsize=8,
             )
@@ -326,10 +333,10 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
     ax_nvpm.set(
         xlabel="Fuel hydrogen content (% by mass)",
         ylabel=NVPM_COLUMN,
-        title="Mean nvPM number emission index",
+        title="Mean nvPM number emission index and PM mass concentration",
         yscale="log",
     )
-    ax_nvpm.scatter(
+    reference = ax_nvpm.scatter(
         REFERENCE_NVPM_POINTS[:, 0],
         REFERENCE_NVPM_POINTS[:, 1],
         color="gray",
@@ -338,7 +345,14 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
         label="ECLIF/NEOFUELS Data",
         zorder=4,
     )
-    ax_nvpm.legend()
+    hydrogen, _, mass = zip(*khandelwal.read_measurements())
+    ax_mass = ax_nvpm.twinx()
+    ax_mass.set_ylabel(khandelwal.MASS)
+    measured = khandelwal.plot_concentration(
+        ax_mass, hydrogen, mass, label="Khandelwal et al. (2026)"
+    )
+    ax_mass.legend(handles=[reference, measured], loc="upper center",
+                   bbox_to_anchor=(0.5, -0.10), ncol=2)
     ax_nvpm.grid(True, alpha=0.3, which="both")
 
     ax_n_ice.set(
@@ -358,7 +372,7 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
     ax_n_ice.legend()
     ax_n_ice.grid(True, alpha=0.3)
 
-    fig.tight_layout()
+    khandelwal.set_panel_layout(fig)
     fig.savefig(output_path, dpi=200, bbox_inches="tight")
     return output_path
 
