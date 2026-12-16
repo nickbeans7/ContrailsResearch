@@ -7,21 +7,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from pycontrails import DiskCacheStore, Flight, JetA
-from pycontrails.datalib.ecmwf import ERA5
+from pycontrails import Flight, JetA
 from pycontrails.models.cocip import Cocip
 from pycontrails.models.emissions import Emissions
 from pycontrails.models.humidity_scaling import HistogramMatching
 from pycontrails.models.ps_model import PSFlight
 
-from EI_France import fuels, racetrack_coordinates
+from EI_France import fuels, load_local_weather, racetrack_coordinates
 
 
-allow_downloads = False  # Set True only to request missing ERA5 hours from CDS.
 flight_date = "2022-10-02"  # Match EI_France.py (UTC).
 aircraft_type = "A339"
 engine_uid = None
-cache_dir = Path(__file__).resolve().parent / "metdata"
 results_path = Path(__file__).with_name("Contrail_Age_France_results.csv")
 plot_path = Path(__file__).with_name("Contrail_Age_France.png")
 
@@ -85,51 +82,8 @@ def summarize_age(output: pd.DataFrame, sac: pd.DataFrame) -> dict:
     return summary
 
 
-class LocalERA5(ERA5):
-    """Retain PyContrails cache validation but block the CDS fallback."""
-
-    def download_dataset(self, times):
-        files = "\n".join(self.create_cachepath(t) for t in times)
-        raise FileNotFoundError(f"CDS downloads disabled. Missing or incomplete files:\n{files}")
-
-
 def load_weather(flight_date: str):
-    """Open each ERA5 product once for all fuels, using only local files by default."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cache = DiskCacheStore(cache_dir=str(cache_dir))
-    time_bounds = (f"{flight_date} 02:00:00", f"{flight_date} 14:00:00")
-    source = ERA5 if allow_downloads else LocalERA5
-    print(f"ERA5 cache: {cache_dir} | CDS downloads allowed: {allow_downloads}", flush=True)
-    met = source(
-        time_bounds,
-        pressure_levels=(300, 250, 225, 200),
-        variables=Cocip.met_variables,
-        cachestore=cache,
-    )
-    rad = source(time_bounds, variables=Cocip.rad_variables, cachestore=cache)
-    if not allow_downloads:
-        issues = []
-        for label, product in (("Meteorology", met), ("Radiation", rad)):
-            for timestamp in product.timesteps:
-                path = Path(product.create_cachepath(timestamp))
-                try:
-                    if not product.is_datafile_cached(timestamp):
-                        reason = "incomplete" if path.exists() else "missing"
-                        issues.append(f"{label}: {path.name} ({reason})")
-                except (OSError, ValueError, KeyError) as exc:
-                    issues.append(f"{label}: {path.name} (unreadable: {exc})")
-        if issues:
-            raise FileNotFoundError(
-                f"Local ERA5 data unavailable in {cache_dir}. No CDS requests sent.\n"
-                + "\n".join(issues)
-            )
-
-    print("Opening ERA5 meteorology...", flush=True)
-    weather = met.open_metdataset()
-    print("Opening ERA5 radiation...", flush=True)
-    radiation = rad.open_metdataset()
-    print("ERA5 data loaded.", flush=True)
-    return weather, radiation
+    return load_local_weather((f"{flight_date} 02:00:00", f"{flight_date} 14:00:00"))
 
 
 def save_results(results: pd.DataFrame, date: str) -> None:

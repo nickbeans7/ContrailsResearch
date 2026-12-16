@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pandas as pd
 
 import Contrail_Age_France as age
+import EI_France as ei
 from Contrail_Age_France import summarize_age
 
 
@@ -88,9 +89,9 @@ class TestContrailAge(unittest.TestCase):
 
 
 class TestDailyBatch(unittest.TestCase):
-    @patch.object(age.ERA5, "download_dataset", side_effect=AssertionError("CDS attempted"))
+    @patch.object(ei.ERA5, "download_dataset", side_effect=AssertionError("CDS attempted"))
     def test_missing_cache_reports_both_products(self, download):
-        with TemporaryDirectory() as root, patch.object(age, "cache_dir", Path(root)):
+        with TemporaryDirectory() as root, patch.object(ei, "cache_dir", Path(root)):
             with self.assertRaises(FileNotFoundError) as caught:
                 age.load_weather("2022-10-02")
             message = str(caught.exception)
@@ -98,10 +99,10 @@ class TestDailyBatch(unittest.TestCase):
             self.assertEqual(message.count("Radiation:"), 13)
             download.assert_not_called()
 
-    @patch.object(age.ERA5, "is_datafile_cached", return_value=True)
+    @patch.object(ei.ERA5, "is_datafile_cached", return_value=True)
     def test_weather_window_and_cache(self, cached):
-        with TemporaryDirectory() as root, patch.object(age, "cache_dir", Path(root) / "metdata"):
-            with patch.object(age.ERA5, "open_metdataset", autospec=True) as opened:
+        with TemporaryDirectory() as root, patch.object(ei, "cache_dir", Path(root) / "metdata"):
+            with patch.object(ei.ERA5, "open_metdataset", autospec=True) as opened:
                 age.load_weather("2022-10-02")
                 self.assertEqual(opened.call_count, 2)
                 met, rad = [call.args[0] for call in opened.call_args_list]
@@ -112,7 +113,7 @@ class TestDailyBatch(unittest.TestCase):
                     self.assertEqual(product.timesteps[0], pd.Timestamp("2022-10-02 02:00"))
                     self.assertEqual(product.timesteps[-1], pd.Timestamp("2022-10-02 14:00"))
                     path = Path(product.create_cachepath(product.timesteps[0]))
-                    self.assertEqual(path.parent, age.cache_dir)
+                    self.assertEqual(path.parent, ei.cache_dir)
                     paths.add(path)
                 self.assertEqual(len(paths), 2)
 

@@ -7,7 +7,7 @@ from matplotlib.ticker import MultipleLocator
 import numpy as np
 import pandas as pd
 
-from pycontrails import Flight, JetA
+from pycontrails import DiskCacheStore, Flight, JetA
 from pycontrails.datalib.ecmwf import ERA5
 from pycontrails.models.cocip import Cocip
 from pycontrails.models.emissions import Emissions
@@ -45,6 +45,7 @@ fuels = [
 
 aircraft_type = "A339"
 engine_uid = None
+cache_dir = Path(__file__).resolve().parent / "metdata"
 output_path = Path(__file__).with_name("EI_France_results.csv")
 
 
@@ -121,6 +122,51 @@ def racetrack_coordinates(num_points: int = 101) -> tuple[np.ndarray, np.ndarray
     return longitude, latitude
 
 
+class LocalERA5(ERA5):
+    """Retain PyContrails cache validation but block the CDS fallback."""
+
+    def download_dataset(self, times):
+        files = "\n".join(self.create_cachepath(t) for t in times)
+        raise FileNotFoundError(f"CDS downloads disabled. Missing or incomplete files:\n{files}")
+
+
+def load_local_weather(time_bounds: tuple[str, str]):
+    """Open each ERA5 product once for all fuels, using only local files."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache = DiskCacheStore(cache_dir=str(cache_dir))
+    print(f"Local ERA5 cache: {cache_dir}", flush=True)
+    met = LocalERA5(
+        time_bounds,
+        pressure_levels=(300, 250, 225, 200),
+        variables=Cocip.met_variables,
+        cachestore=cache,
+    )
+    rad = LocalERA5(time_bounds, variables=Cocip.rad_variables, cachestore=cache)
+    issues = []
+    for label, product in (("Meteorology", met), ("Radiation", rad)):
+        for timestamp in product.timesteps:
+            path = Path(product.create_cachepath(timestamp))
+            try:
+                if not product.is_datafile_cached(timestamp):
+                    reason = "incomplete" if path.exists() else "missing"
+                    issues.append(f"{label}: {path.name} ({reason})")
+            except (OSError, ValueError, KeyError) as exc:
+                issues.append(f"{label}: {path.name} (unreadable: {exc})")
+    if issues:
+        raise FileNotFoundError(
+            f"Local ERA5 data unavailable in {cache_dir}. No CDS requests sent.\n"
+            + "\n".join(issues)
+            + f'\nRun python MetDataRetrieval.py --start "{time_bounds[0]}" --end "{time_bounds[1]}"'
+        )
+
+    print("Opening ERA5 meteorology...", flush=True)
+    weather = met.open_metdataset()
+    print("Opening ERA5 radiation...", flush=True)
+    radiation = rad.open_metdataset()
+    print("ERA5 data loaded.", flush=True)
+    return weather, radiation
+
+
 def run_fuel_batch() -> pd.DataFrame:
     """Run the flight calculation and return one row of metrics per fuel."""
     df = pd.DataFrame()
@@ -131,13 +177,7 @@ def run_fuel_batch() -> pd.DataFrame:
     )
 
     time_bounds = ("2022-10-02 02:00:00", "2022-10-02 20:00:00")
-    pressure_levels = (300, 250, 225, 200)
-    met = ERA5(
-        time_bounds,
-        pressure_levels=pressure_levels,
-        variables=Cocip.met_variables,
-    ).open_metdataset()
-    rad = ERA5(time_bounds, variables=Cocip.rad_variables).open_metdataset()
+    met, rad = load_local_weather(time_bounds)
 
     params = {
         "dt_integration": np.timedelta64(5, "m"),

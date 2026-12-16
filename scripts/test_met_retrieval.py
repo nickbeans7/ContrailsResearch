@@ -9,6 +9,7 @@ import numpy as np
 import xarray as xr
 
 import Contrail_Age_France as age
+import EI_France as ei
 import MetDataRetrieval as retrieval
 
 
@@ -27,7 +28,7 @@ class TestRetrieval(unittest.TestCase):
         with (
             TemporaryDirectory() as root,
             patch.object(retrieval, "CACHE_DIR", Path(root)),
-            patch.object(age, "cache_dir", Path(root)),
+            patch.object(ei, "cache_dir", Path(root)),
             patch.object(
                 retrieval.ERA5, "download_dataset", autospec=True, side_effect=write_hours
             ) as download,
@@ -37,12 +38,19 @@ class TestRetrieval(unittest.TestCase):
             self.assertEqual(len(list(Path(root).glob("*.nc"))), 38)
             download.reset_mock()
             self.assertTrue(retrieval.retrieve(start, end))
+            met, rad = ei.load_local_weather((retrieval.START, retrieval.END))
+            for product in (met, rad):
+                self.assertEqual(product.data.sizes["time"], 19)
+                product.data.close()
             met, rad = age.load_weather("2022-10-02")
             for product in (met, rad):
                 self.assertEqual(product.data.sizes["time"], 13)
                 product.data.close()
-            next(Path(root).glob("*-era5sl*.nc")).unlink()
+            next(Path(root).glob("*-05-era5sl*.nc")).unlink()
             self.assertFalse(retrieval.retrieve(start, end, check_only=True))
+            for run in (ei.run_fuel_batch, age.run_fuel_batch):
+                with self.assertRaisesRegex(FileNotFoundError, "MetDataRetrieval.py"):
+                    run()
             download.assert_not_called()
             self.assertTrue(retrieval.retrieve(start, end))
             download.assert_called_once()

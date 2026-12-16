@@ -1,5 +1,5 @@
 # ContrailsResearch
-## Prepare ERA5 data for a France contrail-age run
+## Prepare ERA5 data for both France simulations
 
 Use the simulation's Python environment (tested with PyContrails 0.66.1).
 For downloads, configure the [CDS API](https://cds.climate.copernicus.eu/how-to-api)
@@ -8,6 +8,7 @@ From the repository root, run the following commands in order.
 
 ```sh
 python scripts/MetDataRetrieval.py
+python scripts/EI_France.py
 python scripts/Contrail_Age_France.py
 ```
 
@@ -27,5 +28,8 @@ age script's flight and weather bounds and allow time for contrail evolution.
 Retrieval alone does not change the simulated flight.
 
 Hourly NetCDF files live in `scripts/metdata/`, excluded from Git. On another
-device, copy that folder or run retrieval once. Keep `allow_downloads = False`
-in the age script. The separate EI simulation still uses its own default cache.
+device, copy that folder or run retrieval once.
+Only MetDataRetrieval.py requests data from CDS. Both simulations read the
+same local files and stop with a list of gaps if the required hours are
+unavailable. After retrieval, run either simulation independently. Keep
+EI_France.py beside Contrail_Age_France.py for the shared loader and fuel inputs.
