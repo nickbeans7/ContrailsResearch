@@ -88,7 +88,18 @@ class TestContrailAge(unittest.TestCase):
 
 
 class TestDailyBatch(unittest.TestCase):
-    def test_weather_window_and_cache(self):
+    @patch.object(age.ERA5, "download_dataset", side_effect=AssertionError("CDS attempted"))
+    def test_missing_cache_reports_both_products(self, download):
+        with TemporaryDirectory() as root, patch.object(age, "cache_dir", Path(root)):
+            with self.assertRaises(FileNotFoundError) as caught:
+                age.load_weather("2022-10-02")
+            message = str(caught.exception)
+            self.assertEqual(message.count("Meteorology:"), 13)
+            self.assertEqual(message.count("Radiation:"), 13)
+            download.assert_not_called()
+
+    @patch.object(age.ERA5, "is_datafile_cached", return_value=True)
+    def test_weather_window_and_cache(self, cached):
         with TemporaryDirectory() as root, patch.object(age, "cache_dir", Path(root) / "metdata"):
             with patch.object(age.ERA5, "open_metdataset", autospec=True) as opened:
                 age.load_weather("2022-10-02")
