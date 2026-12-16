@@ -55,5 +55,29 @@ class TestContrailAge(unittest.TestCase):
 
     def test_missing_age_is_invalid(self):
         self.output.loc[0, "contrail_age"] = pd.NaT
-        with self.assertRaises(ValueError):
-            summarize_age(self.output, self.sac)
+        row = summarize_age(self.output, self.sac)
+        self.assertTrue(pd.isna(row["Mean contrail age (h)"]))
+        self.assertIn("contrail_age at waypoints 0", row["Missing values"])
+        self.assertIn("Incomplete", row["Status"])
+
+    def test_missing_endpoint_sac_and_age(self):
+        self.output["waypoint"] = [5, 6, 7]
+        self.output.loc[2, "sac"] = float("nan")
+        self.output["contrail_age"] = pd.to_timedelta([0, 30, None], unit="m")
+        row = summarize_age(self.output, self.sac.iloc[:1])
+        self.assertEqual(row["Mean contrail age (h)"], 0.5)
+        self.assertIn("sac at waypoints 7", row["Missing values"])
+
+    def test_missing_ef_does_not_discard_age(self):
+        self.output.loc[1, "ef"] = float("nan")
+        self.output.loc[1, "contrail_age"] = pd.Timedelta(hours=1)
+        row = summarize_age(self.output, self.sac)
+        self.assertEqual(row["Mean contrail age (h)"], 1)
+        self.assertIn("ef at waypoints", row["Missing values"])
+
+    def test_missing_interior_sac(self):
+        self.output.loc[1, "sac"] = float("nan")
+        self.output.loc[2, "contrail_age"] = pd.Timedelta(hours=1)
+        row = summarize_age(self.output, self.sac.iloc[:1])
+        self.assertTrue(pd.isna(row["Mean contrail age (h)"]))
+        self.assertIn("Incomplete", row["Status"])

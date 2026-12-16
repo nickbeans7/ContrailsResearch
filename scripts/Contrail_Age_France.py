@@ -25,15 +25,28 @@ plot_path = Path(__file__).with_name("Contrail_Age_France.png")
 
 def summarize_age(output: pd.DataFrame, sac: pd.DataFrame) -> dict:
     """Average positive waypoint maxima. Wake diagnostics use SAC waypoints only."""
-    if output.empty or output[["ef", "contrail_age", "sac"]].isna().any().any():
-        raise ValueError("Missing CoCiP results. Check meteorology coverage.")
+    if output.empty:
+        return {"Mean contrail age (h)": np.nan, "Status": "Empty CoCiP flight output"}
+
+    # CoCiP can propagate missing segment inputs to SAC at the route endpoint.
+    # Record every missing value, but distinguish the point with no outgoing leg.
+    missing = output[["ef", "contrail_age", "sac", "rhi"]].isna()
+    waypoints = output.get("waypoint", output.index)
+    details = "; ".join(
+        f"{field} at waypoints {', '.join(map(str, waypoints[mask]))}"
+        for field, mask in missing.items() if mask.any()
+    )
+    segments = missing.iloc[:-1]
+    incomplete = segments["contrail_age"].any() or segments["sac"].any()
 
     ages = output["contrail_age"].dt.total_seconds() / 3600.0
     positive = ages[ages > 0]
     if len(sac) != int(output["sac"].eq(1).sum()):
         raise ValueError("SAC waypoint count disagrees with CoCiP formation results.")
     persistent = int(sac["persistent_1"].eq(1).sum()) if len(sac) else 0
-    if len(positive):
+    if incomplete:
+        status = "Incomplete CoCiP segment results"
+    elif len(positive):
         status = "Positive lifetime recorded"
     elif sac.empty:
         status = "No waypoints met SAC"
@@ -46,14 +59,15 @@ def summarize_age(output: pd.DataFrame, sac: pd.DataFrame) -> dict:
 
     # PyContrails reports RHi as a ratio. Average only available measurements.
     summary = {
-        "Mean contrail age (h)": positive.mean(),
+        "Mean contrail age (h)": np.nan if incomplete else positive.mean(),
+        "Missing values": details or "None",
         "Status": status,
         "Flight date (UTC)": flight_date,
         "Total waypoints": len(output),
         "SAC-positive waypoints": len(sac),
         "Initially persistent waypoints": persistent,
         "Positive-age waypoints": len(positive),
-        "Maximum contrail age (h)": ages.max(),
+        "Maximum contrail age (h)": np.nan if incomplete else ages.max(),
         "Mean flight RHi (%)": 100 * output["rhi"].mean(),
         "Flight waypoints above 100% RHi": int(output["rhi"].gt(1).sum()),
     }
@@ -148,6 +162,8 @@ def run_fuel_batch() -> pd.DataFrame:
         # Read the pre-filter wake values instead (PyContrails 0.66.1).
         summary = summarize_age(result.dataframe, cocip._sac_flight.dataframe)
         print(f"[{fuel_index}/{len(fuels)}] {name}: {summary['Status']}", flush=True)
+        if summary.get("Missing values", "None") != "None":
+            print(f"{name} missing values: {summary['Missing values']}", flush=True)
         results.append({
             "Fuel": name,
             "Hydrogen content (% by mass)": hydrogen_content,
@@ -182,7 +198,7 @@ def plot_results(results_df: pd.DataFrame) -> None:
 
     missing = results_df["Mean contrail age (h)"].isna().sum()
     if missing:
-        ax.text(0.02, 0.03, f"{missing} of {len(results_df)} fuels have no positive age. "
+        ax.text(0.02, 0.03, f"{missing} of {len(results_df)} fuels have no reportable mean age. "
                 "See CSV for details.", transform=ax.transAxes,
                 bbox={"facecolor": "white", "alpha": 0.9, "edgecolor": "none"})
 
