@@ -3,13 +3,9 @@
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator
 import numpy as np
 import pandas as pd
-
-if __package__:
-    from . import Khandelwal_plot as khandelwal
-else:
-    import Khandelwal_plot as khandelwal
 
 from pycontrails import Flight, JetA
 from pycontrails.datalib.ecmwf import ERA5
@@ -290,6 +286,52 @@ label_offsets = {
 }
 
 
+# Khandelwal et al. (2026), data/Khandelwal Fuel List.xlsx, Sheet1.
+# Hydrogen (mass %) and PM mass concentration (mg/sm³).
+KHANDELWAL_MASS = [
+    (14.01, 44),  # Jet A
+    (13.54, 17),  # JP 8
+    (14.33, 98),  # JP 5
+    (15.4, 12),  # ATJ
+    (10.2, 155),  # SAK
+    (14.705, 30),  # J50A50
+    (14.555, 31),  # J50H50
+    (14.267, 41),  # HSAK17
+    (13.875, 49),  # HSAK25
+    (15.192, 18),  # ASAK4
+    (14.984, 24),  # ASAK8
+    (14.516, 42),  # ASAK17
+    (14.1, 56),  # ASAK25
+]
+X_RANGE = (13.4, 15.4)
+
+
+def plot_concentration(ax, hydrogen, values, label=None):
+    """Draw workbook values on a linear axis, including the SAK inset."""
+    ax.set(xlim=X_RANGE, ylim=(0, max(values) * 1.08))
+    ax.xaxis.set_major_locator(MultipleLocator(0.2))
+    # Keep the entire marker visible for ATJ at the upper limit.
+    inside = [(x, y) for x, y in zip(hydrogen, values) if X_RANGE[0] <= x <= X_RANGE[1]]
+    points = ax.scatter(*zip(*inside), color="black", marker="o", s=70,
+                        zorder=3, clip_on=False, label=label)
+
+    # Show SAK at its measured 10.2% hydrogen with the same vertical scale.
+    outside = [(x, y) for x, y in zip(hydrogen, values) if not X_RANGE[0] <= x <= X_RANGE[1]]
+    if outside:
+        inset = ax.inset_axes([0.745, 0.665, 0.22, 0.295])
+        inset.scatter(*zip(*outside), color="black", s=70, zorder=3)
+        inset.set(ylim=ax.get_ylim(), xticks=sorted({x for x, _ in outside}))
+        inset.tick_params(labelsize=8)
+        inset.grid(True, alpha=0.3)
+    return points
+
+
+def set_panel_layout(fig):
+    # Match the panel bounds measured after tight_layout in EI_France.py.
+    fig.subplots_adjust(left=0.06212, right=0.93684, bottom=0.08358,
+                        top=0.90238, wspace=0.22173)
+
+
 def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> Path:
     """Plot both calculated metrics against each fuel's hydrogen content."""
     required_columns = {"Fuel", NVPM_COLUMN, N_ICE_COLUMN}
@@ -345,10 +387,10 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
         label="ECLIF/NEOFUELS Data",
         zorder=4,
     )
-    hydrogen, _, mass = zip(*khandelwal.read_measurements())
+    hydrogen, mass = zip(*KHANDELWAL_MASS)
     ax_mass = ax_nvpm.twinx()
-    ax_mass.set_ylabel(khandelwal.MASS)
-    measured = khandelwal.plot_concentration(
+    ax_mass.set_ylabel("PM Mass Concentration (mg/sm³)")
+    measured = plot_concentration(
         ax_mass, hydrogen, mass, label="Khandelwal et al. (2026)"
     )
     ax_mass.legend(handles=[reference, measured], loc="upper center",
@@ -372,7 +414,7 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
     ax_n_ice.legend()
     ax_n_ice.grid(True, alpha=0.3)
 
-    khandelwal.set_panel_layout(fig)
+    set_panel_layout(fig)
     fig.savefig(output_path, dpi=200, bbox_inches="tight")
     return output_path
 
