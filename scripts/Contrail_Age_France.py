@@ -1,12 +1,13 @@
 """Calculate and plot mean CoCiP contrail age for the France racetrack fuel batch."""
 
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from pycontrails import Flight, JetA
+from pycontrails import DiskCacheStore, Flight, JetA
 from pycontrails.datalib.ecmwf import ERA5
 from pycontrails.models.cocip import Cocip
 from pycontrails.models.emissions import Emissions
@@ -19,6 +20,7 @@ from EI_France import fuels, racetrack_coordinates
 flight_date = "2022-10-02"  # Match EI_France.py (UTC).
 aircraft_type = "A339"
 engine_uid = None
+cache_dir = Path(__file__).resolve().parent / "metdata"
 results_path = Path(__file__).with_name("Contrail_Age_France_results.csv")
 plot_path = Path(__file__).with_name("Contrail_Age_France.png")
 
@@ -82,6 +84,39 @@ def summarize_age(output: pd.DataFrame, sac: pd.DataFrame) -> dict:
     return summary
 
 
+def load_weather(flight_date: str):
+    """Open each ERA5 product once for all fuels, reusing cached hours on reruns."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache = DiskCacheStore(cache_dir=str(cache_dir))
+    time_bounds = (f"{flight_date} 02:00:00", f"{flight_date} 14:00:00")
+    pressure_levels = (300, 250, 225, 200)
+    print("Loading ERA5 meteorology...", flush=True)
+    met = ERA5(
+        time_bounds,
+        pressure_levels=pressure_levels,
+        variables=Cocip.met_variables,
+        cachestore=cache,
+    ).open_metdataset()
+    print("ERA5 meteorology loaded. Loading radiation data...", flush=True)
+    rad = ERA5(time_bounds, variables=Cocip.rad_variables, cachestore=cache).open_metdataset()
+    print("ERA5 radiation data loaded.", flush=True)
+    return met, rad
+
+
+def save_results(results: pd.DataFrame, date: str) -> None:
+    """Commit the dated checkpoint before updating the latest CSV or plotting."""
+    dated = results_path.with_name(f"{results_path.stem}_{date}.csv")
+    for target in (dated, results_path):
+        with NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+            pending = Path(tmp.name)
+        try:
+            results.to_csv(pending, index=False, na_rep="NaN")
+            pending.replace(target)
+        finally:
+            pending.unlink(missing_ok=True)
+        print(f"Saved {target}", flush=True)
+
+
 def run_fuel_batch() -> pd.DataFrame:
     """Simulate each fuel and return its mean positive CoCiP contrail age."""
     df = pd.DataFrame()
@@ -91,17 +126,7 @@ def run_fuel_batch() -> pd.DataFrame:
         f"{flight_date} 02:00:00", f"{flight_date} 02:46:00", periods=len(df)
     )
 
-    time_bounds = (f"{flight_date} 02:00:00", f"{flight_date} 20:00:00")
-    pressure_levels = (300, 250, 225, 200)
-    print("Loading ERA5 meteorology...", flush=True)
-    met = ERA5(
-        time_bounds,
-        pressure_levels=pressure_levels,
-        variables=Cocip.met_variables,
-    ).open_metdataset()
-    print("ERA5 meteorology loaded. Loading radiation data...", flush=True)
-    rad = ERA5(time_bounds, variables=Cocip.rad_variables).open_metdataset()
-    print("ERA5 radiation data loaded.", flush=True)
+    met, rad = load_weather(flight_date)
 
     params = {
         "dt_integration": np.timedelta64(5, "m"),
@@ -170,7 +195,9 @@ def run_fuel_batch() -> pd.DataFrame:
             **summary,
         })
 
-    return pd.DataFrame(results)
+    batch = pd.DataFrame(results)
+    save_results(batch, flight_date)
+    return batch
 
 
 def plot_results(results_df: pd.DataFrame) -> None:
@@ -225,9 +252,6 @@ def plot_results(results_df: pd.DataFrame) -> None:
 if __name__ == "__main__":
     print("Starting France contrail-age batch.", flush=True)
     results_df = run_fuel_batch()
-    print(f"Saving results CSV to {results_path}...", flush=True)
-    results_df.to_csv(results_path, index=False, na_rep="NaN")
-    print("Results CSV saved.", flush=True)
     print(results_df.to_string(index=False, float_format=lambda value: f"{value:.12g}"))
     print(f"\nCSV results: {results_path}")
     print(f"Generating plot at {plot_path}...", flush=True)

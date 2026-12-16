@@ -1,9 +1,13 @@
 """Offline checks for France lifetime reporting without ERA5 or CoCiP runs."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pandas as pd
 
+import Contrail_Age_France as age
 from Contrail_Age_France import summarize_age
 
 
@@ -81,3 +85,32 @@ class TestContrailAge(unittest.TestCase):
         row = summarize_age(self.output, self.sac.iloc[:1])
         self.assertTrue(pd.isna(row["Mean contrail age (h)"]))
         self.assertIn("Incomplete", row["Status"])
+
+
+class TestDailyBatch(unittest.TestCase):
+    def test_weather_window_and_cache(self):
+        with TemporaryDirectory() as root, patch.object(age, "cache_dir", Path(root) / "metdata"):
+            with patch.object(age.ERA5, "open_metdataset", autospec=True) as opened:
+                age.load_weather("2022-10-02")
+                self.assertEqual(opened.call_count, 2)
+                met, rad = [call.args[0] for call in opened.call_args_list]
+                self.assertIs(met.cachestore, rad.cachestore)
+                paths = set()
+                for product in (met, rad):
+                    self.assertEqual(len(product.timesteps), 13)
+                    self.assertEqual(product.timesteps[0], pd.Timestamp("2022-10-02 02:00"))
+                    self.assertEqual(product.timesteps[-1], pd.Timestamp("2022-10-02 14:00"))
+                    path = Path(product.create_cachepath(product.timesteps[0]))
+                    self.assertEqual(path.parent, age.cache_dir)
+                    paths.add(path)
+                self.assertEqual(len(paths), 2)
+
+    def test_checkpoint_keeps_previous_dates(self):
+        with TemporaryDirectory() as root, patch.object(age, "results_path", Path(root) / "ages.csv"):
+            for day in ("02", "08", "08"):
+                date = f"2022-10-{day}"
+                age.save_results(pd.DataFrame({"date": [date]}), date)
+            self.assertEqual(len(list(Path(root).glob("*.csv"))), 3)
+            first = Path(root) / "ages_2022-10-02.csv"
+            self.assertEqual(pd.read_csv(first).date.tolist(), ["2022-10-02"])
+            self.assertEqual(pd.read_csv(age.results_path).date.tolist(), ["2022-10-08"])
