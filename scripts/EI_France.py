@@ -293,7 +293,6 @@ KHANDELWAL_MASS = [
     (13.54, 17),  # JP 8
     (14.33, 98),  # JP 5
     (15.4, 12),  # ATJ
-    (10.2, 155),  # SAK
     (14.705, 30),  # J50A50
     (14.555, 31),  # J50H50
     (14.267, 41),  # HSAK17
@@ -307,23 +306,12 @@ X_RANGE = (13.4, 15.4)
 
 
 def plot_concentration(ax, hydrogen, values, label=None):
-    """Draw workbook values on a linear axis, including the SAK inset."""
-    ax.set(xlim=X_RANGE, ylim=(0, max(values) * 1.08))
+    """Preserve the standalone mass plot scale after excluding SAK."""
+    ax.set(xlim=X_RANGE, ylim=(0, 167.4))
     ax.xaxis.set_major_locator(MultipleLocator(0.2))
-    # Keep the entire marker visible for ATJ at the upper limit.
-    inside = [(x, y) for x, y in zip(hydrogen, values) if X_RANGE[0] <= x <= X_RANGE[1]]
-    points = ax.scatter(*zip(*inside), color="black", marker="o", s=70,
-                        zorder=3, clip_on=False, label=label)
-
-    # Show SAK at its measured 10.2% hydrogen with the same vertical scale.
-    outside = [(x, y) for x, y in zip(hydrogen, values) if not X_RANGE[0] <= x <= X_RANGE[1]]
-    if outside:
-        inset = ax.inset_axes([0.745, 0.665, 0.22, 0.295])
-        inset.scatter(*zip(*outside), color="black", s=70, zorder=3)
-        inset.set(ylim=ax.get_ylim(), xticks=sorted({x for x, _ in outside}))
-        inset.tick_params(labelsize=8)
-        inset.grid(True, alpha=0.3)
-    return points
+    # Keep the ATJ marker visible at the upper hydrogen limit.
+    return ax.scatter(hydrogen, values, color="black", marker="o", s=70,
+                      zorder=3, clip_on=False, label=label)
 
 
 def set_panel_layout(fig):
@@ -384,7 +372,7 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
         color="gray",
         marker="o",
         s=70,
-        label="ECLIF/NEOFUELS Data",
+        label="ECLIF Data",
         zorder=4,
     )
     hydrogen, mass = zip(*KHANDELWAL_MASS)
@@ -393,8 +381,7 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
     measured = plot_concentration(
         ax_mass, hydrogen, mass, label="Khandelwal et al. (2026)"
     )
-    ax_mass.legend(handles=[reference, measured], loc="upper center",
-                   bbox_to_anchor=(0.5, -0.10), ncol=2)
+    ax_mass.legend(handles=[reference, measured], loc="upper right")
     ax_nvpm.grid(True, alpha=0.3, which="both")
 
     ax_n_ice.set(
