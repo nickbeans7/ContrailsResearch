@@ -1,0 +1,59 @@
+"""Offline checks for France lifetime reporting without ERA5 or CoCiP runs."""
+
+import unittest
+
+import pandas as pd
+
+from Contrail_Age_France import summarize_age
+
+
+class TestContrailAge(unittest.TestCase):
+    def setUp(self):
+        self.output = pd.DataFrame({
+            "contrail_age": pd.to_timedelta([0, 0, 0], unit="m"),
+            "ef": [0, 0, 0],
+            "rhi": [0.8, 1.0, 1.2],
+            "sac": [0, 1, 1],
+            "persistent_1": [0, 0, 0],
+        })
+        self.sac = pd.DataFrame({
+            "persistent_1": [1, 1],
+            "rhi_1": [1.0, 1.2],
+            "iwc_1": [1e-5, 2e-5],
+            "n_ice_per_m_0": [100, 200],
+            "n_ice_per_m_1": [50, 100],
+            "f_surv": [0.5, 0.5],
+        })
+
+    def test_no_formation(self):
+        self.output["sac"] = 0
+        row = summarize_age(self.output, pd.DataFrame())
+        self.assertEqual(row["Status"], "No waypoints met SAC")
+        self.assertTrue(pd.isna(row["Mean contrail age (h)"]))
+        self.assertTrue(pd.isna(row["Mean ice survival fraction"]))
+
+    def test_wake_loss(self):
+        self.sac["persistent_1"] = 0
+        row = summarize_age(self.output, self.sac)
+        self.assertIn("No initial persistence", row["Status"])
+        self.assertTrue(pd.isna(row["Mean contrail age (h)"]))
+
+    def test_empty_evolution_preserves_wake_results(self):
+        row = summarize_age(self.output, self.sac)
+        self.assertEqual(row["Initially persistent waypoints"], 2)
+        self.assertEqual(row["Positive-age waypoints"], 0)
+        self.assertTrue(pd.isna(row["Mean contrail age (h)"]))
+        self.assertAlmostEqual(row["Mean post-wake RHi (%)"], 110)
+        self.assertEqual(row["Mean post-wake ice (particles/m)"], 75)
+
+    def test_positive_ages_only(self):
+        self.output["contrail_age"] = pd.to_timedelta([0, 30, 90], unit="m")
+        row = summarize_age(self.output, self.sac)
+        self.assertEqual(row["Mean contrail age (h)"], 1)
+        self.assertEqual(row["Maximum contrail age (h)"], 1.5)
+        self.assertEqual(row["Positive-age waypoints"], 2)
+
+    def test_missing_age_is_invalid(self):
+        self.output.loc[0, "contrail_age"] = pd.NaT
+        with self.assertRaises(ValueError):
+            summarize_age(self.output, self.sac)

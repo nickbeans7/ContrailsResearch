@@ -16,10 +16,56 @@ from pycontrails.models.ps_model import PSFlight
 from EI_France import fuels, racetrack_coordinates
 
 
+flight_date = "2022-10-02"  # Match EI_France.py (UTC).
 aircraft_type = "A339"
 engine_uid = None
 results_path = Path(__file__).with_name("Contrail_Age_France_results.csv")
 plot_path = Path(__file__).with_name("Contrail_Age_France.png")
+
+
+def summarize_age(output: pd.DataFrame, sac: pd.DataFrame) -> dict:
+    """Average positive waypoint maxima. Wake diagnostics use SAC waypoints only."""
+    if output.empty or output[["ef", "contrail_age", "sac"]].isna().any().any():
+        raise ValueError("Missing CoCiP results. Check meteorology coverage.")
+
+    ages = output["contrail_age"].dt.total_seconds() / 3600.0
+    positive = ages[ages > 0]
+    if len(sac) != int(output["sac"].eq(1).sum()):
+        raise ValueError("SAC waypoint count disagrees with CoCiP formation results.")
+    persistent = int(sac["persistent_1"].eq(1).sum()) if len(sac) else 0
+    if len(positive):
+        status = "Positive lifetime recorded"
+    elif sac.empty:
+        status = "No waypoints met SAC"
+    elif sac[["rhi_1", "iwc_1", "persistent_1"]].isna().any().any():
+        status = "Incomplete wake diagnostics"
+    elif not persistent:
+        status = "No initial persistence after wake descent"
+    else:
+        status = "Initially persistent but no positive age recorded"
+
+    # PyContrails reports RHi as a ratio. Average only available measurements.
+    summary = {
+        "Mean contrail age (h)": positive.mean(),
+        "Status": status,
+        "Flight date (UTC)": flight_date,
+        "Total waypoints": len(output),
+        "SAC-positive waypoints": len(sac),
+        "Initially persistent waypoints": persistent,
+        "Positive-age waypoints": len(positive),
+        "Maximum contrail age (h)": ages.max(),
+        "Mean flight RHi (%)": 100 * output["rhi"].mean(),
+        "Flight waypoints above 100% RHi": int(output["rhi"].gt(1).sum()),
+    }
+    for key, label, scale in (
+        ("rhi_1", "Mean post-wake RHi (%)", 100),
+        ("n_ice_per_m_0", "Mean initial ice (particles/m)", 1),
+        ("n_ice_per_m_1", "Mean post-wake ice (particles/m)", 1),
+        ("f_surv", "Mean ice survival fraction", 1),
+        ("iwc_1", "Mean post-wake IWC (kg/kg)", 1),
+    ):
+        summary[label] = scale * sac[key].mean() if len(sac) else np.nan
+    return summary
 
 
 def run_fuel_batch() -> pd.DataFrame:
@@ -28,10 +74,10 @@ def run_fuel_batch() -> pd.DataFrame:
     df["longitude"], df["latitude"] = racetrack_coordinates()
     df["altitude"] = 11000
     df["time"] = pd.date_range(
-        "2022-12-02 02:00:00", "2022-12-02 02:46:00", periods=len(df)
+        f"{flight_date} 02:00:00", f"{flight_date} 02:46:00", periods=len(df)
     )
 
-    time_bounds = ("2022-12-02 02:00:00", "2022-12-02 20:00:00")
+    time_bounds = (f"{flight_date} 02:00:00", f"{flight_date} 20:00:00")
     pressure_levels = (300, 250, 225, 200)
     print("Loading ERA5 meteorology...", flush=True)
     met = ERA5(
@@ -48,6 +94,7 @@ def run_fuel_batch() -> pd.DataFrame:
         "max_age": np.timedelta64(10, "h"),
         "humidity_scaling": HistogramMatching(),
         "process_emissions": False,
+        "verbose_outputs": True,  # Request ice diagnostics at all SAC waypoints.
         "nvpm_ei_n_enhancement_factor": 1.0,
     }
 
@@ -97,34 +144,17 @@ def run_fuel_batch() -> pd.DataFrame:
         cocip = Cocip(met=met, rad=rad, params=params)
         del fl["specific_humidity"]
         result = cocip.eval(source=fl)
-        output = result.dataframe
-        if not output.empty and output[["ef", "contrail_age"]].isna().any().any():
-            raise ValueError(f"{name}: missing CoCiP results; check meteorology coverage.")
+        # CoCiP can zero persistent_1 on the final flight when evolution is empty.
+        # Read the pre-filter wake values instead (PyContrails 0.66.1).
+        summary = summarize_age(result.dataframe, cocip._sac_flight.dataframe)
+        print(f"[{fuel_index}/{len(fuels)}] {name}: {summary['Status']}", flush=True)
+        results.append({
+            "Fuel": name,
+            "Hydrogen content (% by mass)": hydrogen_content,
+            **summary,
+        })
 
-        age_hours = output["contrail_age"].dt.total_seconds() / 3600.0
-        positive_ages = age_hours[age_hours > 0.0]
-        mean_age_hours = float(positive_ages.mean()) if not positive_ages.empty else 0.0
-        print(
-            f"[{fuel_index}/{len(fuels)}] Finished {name}; "
-            f"mean contrail age: {mean_age_hours:.4g} h.",
-            flush=True,
-        )
-        results.append(
-            {
-                "Fuel": name,
-                "Hydrogen content (% by mass)": hydrogen_content,
-                "Mean contrail age (h)": mean_age_hours,
-            }
-        )
-
-    return pd.DataFrame(
-        results,
-        columns=[
-            "Fuel",
-            "Hydrogen content (% by mass)",
-            "Mean contrail age (h)",
-        ],
-    )
+    return pd.DataFrame(results)
 
 
 def plot_results(results_df: pd.DataFrame) -> None:
@@ -133,6 +163,8 @@ def plot_results(results_df: pd.DataFrame) -> None:
     colors = plt.get_cmap("tab10")(np.linspace(0.0, 0.9, len(results_df)))
 
     for (_, row), color in zip(results_df.iterrows(), colors):
+        if pd.isna(row["Mean contrail age (h)"]):
+            continue
         ax.scatter(
             row["Hydrogen content (% by mass)"],
             row["Mean contrail age (h)"],
@@ -148,6 +180,12 @@ def plot_results(results_df: pd.DataFrame) -> None:
             fontsize=8,
         )
 
+    missing = results_df["Mean contrail age (h)"].isna().sum()
+    if missing:
+        ax.text(0.02, 0.03, f"{missing} of {len(results_df)} fuels have no positive age. "
+                "See CSV for details.", transform=ax.transAxes,
+                bbox={"facecolor": "white", "alpha": 0.9, "edgecolor": "none"})
+
     wang_hydrogen_content = np.array([13.8, 14.0, 14.2, 14.4, 14.6, 14.8, 15.0, 15.2, 15.4])
     wang_contrail_age = np.array([2.37, 2.31, 2.22, 2.13, 2.05, 1.99, 1.94, 1.90, 1.87])
     ax.plot(
@@ -155,7 +193,7 @@ def plot_results(results_df: pd.DataFrame) -> None:
         wang_contrail_age,
         color="blue",
         linewidth=1.5,
-        label="Wang (2026) Model",
+        label="Wang (2026) reference curve",
     )
     ax.set(
         xlabel="Fuel hydrogen content (% by mass)",
@@ -172,7 +210,7 @@ if __name__ == "__main__":
     print("Starting France contrail-age batch.", flush=True)
     results_df = run_fuel_batch()
     print(f"Saving results CSV to {results_path}...", flush=True)
-    results_df.to_csv(results_path, index=False)
+    results_df.to_csv(results_path, index=False, na_rep="NaN")
     print("Results CSV saved.", flush=True)
     print(results_df.to_string(index=False, float_format=lambda value: f"{value:.12g}"))
     print(f"\nCSV results: {results_path}")
