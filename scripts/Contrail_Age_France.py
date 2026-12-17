@@ -222,6 +222,7 @@ def plot_results(results_df: pd.DataFrame) -> None:
         label="Wang (2026) reference curve",
     )
     ax.set(
+        ylim=(0, 2.4),
         xlabel="Fuel hydrogen content (% by mass)",
         ylabel="Mean contrail age (hours)",
         title="Mean CoCiP Contrail Age by Fuel Hydrogen Content",
