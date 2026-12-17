@@ -16,7 +16,7 @@ from pycontrails.models.ps_model import PSFlight
 from EI_France import fuels, load_local_weather, racetrack_coordinates
 
 
-flight_date = "2022-10-02"  # Match EI_France.py (UTC).
+flight_date = "2022-01-02"  # Match EI_France.py (UTC).
 aircraft_type = "A339"
 engine_uid = None
 results_path = Path(__file__).with_name("Contrail_Age_France_results.csv")

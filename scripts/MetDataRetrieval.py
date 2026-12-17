@@ -13,15 +13,15 @@ from pycontrails.datalib.ecmwf import ERA5
 from pycontrails.models.cocip import Cocip
 
 # Inclusive weather bounds from EI_France.py, including post-flight evolution.
-START = "2022-10-02 02:00"
-END = "2022-10-02 20:00"
+START = "2022-01-02 02:00"
+END = "2022-01-02 14:00"
 CACHE_DIR = Path(__file__).resolve().parent / "metdata"
 
 
 def utc_hour(value: str) -> datetime:
     timestamp = datetime.fromisoformat(value)
     if timestamp.tzinfo is not None or timestamp.minute or timestamp.second or timestamp.microsecond:
-        raise argparse.ArgumentTypeError("Use a whole UTC hour, e.g. '2022-10-02 02:00'")
+        raise argparse.ArgumentTypeError("Use a whole UTC hour, e.g. '2022-01-02 02:00'")
     return timestamp
 
 

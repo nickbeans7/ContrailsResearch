@@ -12,18 +12,18 @@ python scripts/EI_France.py
 python scripts/Contrail_Age_France.py
 ```
 
-The downloader defaults to the EI_France.py weather window on October 2, 2022,
-02:00–20:00 UTC inclusive. It checks both products and requests only missing
-or incomplete hours. The age script uses 02:00–14:00 UTC by default.
-To check just that subset without contacting CDS, run
+The downloader defaults to the shared weather window on January 2, 2022,
+02:00–14:00 UTC inclusive. It checks both products and requests only missing
+or incomplete hours. Both flights run from 02:00 to 02:46 UTC.
+To check the full window without contacting CDS, run
 
 ```sh
-python scripts/MetDataRetrieval.py --start "2022-10-02 02:00" --end "2022-10-02 14:00" --check-only
+python scripts/MetDataRetrieval.py --start "2022-01-02 02:00" --end "2022-01-02 14:00" --check-only
 ```
 
 Exit code 0 means complete and 1 means missing or incomplete hours.
 Remove `--check-only` to fill gaps. For a different date, change both timestamps
-and the age script's `flight_date`. For other departure times, also align the
+along with the dates in EI_France.py and the age script's `flight_date`. For other departure times, also align the
 age script's flight and weather bounds and allow time for contrail evolution.
 Retrieval alone does not change the simulated flight.
 

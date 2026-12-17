@@ -38,14 +38,14 @@ class TestRetrieval(unittest.TestCase):
         ):
             self.assertTrue(retrieval.retrieve(start, end))
             self.assertEqual(download.call_count, 2)
-            self.assertEqual(len(list(Path(root).glob("*.nc"))), 38)
+            self.assertEqual(len(list(Path(root).glob("*.nc"))), 26)
             download.reset_mock()
             self.assertTrue(retrieval.retrieve(start, end))
             met, rad = ei.load_local_weather((retrieval.START, retrieval.END))
             for product in (met, rad):
-                self.assertEqual(product.data.sizes["time"], 19)
+                self.assertEqual(product.data.sizes["time"], 13)
                 product.data.close()
-            met, rad = age.load_weather("2022-10-02")
+            met, rad = age.load_weather(age.flight_date)
             for product in (met, rad):
                 self.assertEqual(product.data.sizes["time"], 13)
                 product.data.close()

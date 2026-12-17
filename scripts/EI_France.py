@@ -173,10 +173,10 @@ def run_fuel_batch() -> pd.DataFrame:
     df["longitude"], df["latitude"] = racetrack_coordinates()
     df["altitude"] = 11000
     df["time"] = pd.date_range(
-        "2022-10-02 02:00:00", "2022-10-02 02:46:00", periods=len(df)
+        "2022-01-02 02:00:00", "2022-01-02 02:46:00", periods=len(df)
     )
 
-    time_bounds = ("2022-10-02 02:00:00", "2022-10-02 14:00:00")
+    time_bounds = ("2022-01-02 02:00:00", "2022-01-02 14:00:00")
     met, rad = load_local_weather(time_bounds)
 
     params = {
