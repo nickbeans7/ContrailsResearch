@@ -3,10 +3,11 @@
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator
 import numpy as np
 import pandas as pd
 
-from pycontrails import Flight, JetA
+from pycontrails import DiskCacheStore, Flight, JetA
 from pycontrails.datalib.ecmwf import ERA5
 from pycontrails.models.cocip import Cocip
 from pycontrails.models.emissions import Emissions
@@ -44,6 +45,7 @@ fuels = [
 
 aircraft_type = "A339"
 engine_uid = None
+cache_dir = Path(__file__).resolve().parent / "metdata"
 output_path = Path(__file__).with_name("EI_France_results.csv")
 
 
@@ -120,23 +122,63 @@ def racetrack_coordinates(num_points: int = 101) -> tuple[np.ndarray, np.ndarray
     return longitude, latitude
 
 
+class LocalERA5(ERA5):
+    """Retain PyContrails cache validation but block the CDS fallback."""
+
+    def download_dataset(self, times):
+        files = "\n".join(self.create_cachepath(t) for t in times)
+        raise FileNotFoundError(f"CDS downloads disabled. Missing or incomplete files:\n{files}")
+
+
+def load_local_weather(time_bounds: tuple[str, str]):
+    """Open each ERA5 product once for all fuels, using only local files."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache = DiskCacheStore(cache_dir=str(cache_dir))
+    print(f"Weather window: {time_bounds[0]} to {time_bounds[1]} UTC", flush=True)
+    print(f"Local ERA5 cache: {cache_dir}", flush=True)
+    met = LocalERA5(
+        time_bounds,
+        pressure_levels=(300, 250, 225, 200),
+        variables=Cocip.met_variables,
+        cachestore=cache,
+    )
+    rad = LocalERA5(time_bounds, variables=Cocip.rad_variables, cachestore=cache)
+    issues = []
+    for label, product in (("Meteorology", met), ("Radiation", rad)):
+        for timestamp in product.timesteps:
+            path = Path(product.create_cachepath(timestamp))
+            try:
+                if not product.is_datafile_cached(timestamp):
+                    reason = "incomplete" if path.exists() else "missing"
+                    issues.append(f"{label}: {path.name} ({reason})")
+            except (OSError, ValueError, KeyError) as exc:
+                issues.append(f"{label}: {path.name} (unreadable: {exc})")
+    if issues:
+        raise FileNotFoundError(
+            f"Local ERA5 data unavailable in {cache_dir}. No CDS requests sent.\n"
+            + "\n".join(issues)
+            + f'\nRun python MetDataRetrieval.py --start "{time_bounds[0]}" --end "{time_bounds[1]}"'
+        )
+
+    print("Opening ERA5 meteorology...", flush=True)
+    weather = met.open_metdataset()
+    print("Opening ERA5 radiation...", flush=True)
+    radiation = rad.open_metdataset()
+    print("ERA5 data loaded.", flush=True)
+    return weather, radiation
+
+
 def run_fuel_batch() -> pd.DataFrame:
     """Run the flight calculation and return one row of metrics per fuel."""
     df = pd.DataFrame()
     df["longitude"], df["latitude"] = racetrack_coordinates()
     df["altitude"] = 11000
     df["time"] = pd.date_range(
-        "2022-10-02 02:00:00", "2022-10-02 02:46:00", periods=len(df)
+        "2022-01-02 02:00:00", "2022-01-02 02:46:00", periods=len(df)
     )
 
-    time_bounds = ("2022-10-02 02:00:00", "2022-10-02 20:00:00")
-    pressure_levels = (300, 250, 225, 200)
-    met = ERA5(
-        time_bounds,
-        pressure_levels=pressure_levels,
-        variables=Cocip.met_variables,
-    ).open_metdataset()
-    rad = ERA5(time_bounds, variables=Cocip.rad_variables).open_metdataset()
+    time_bounds = ("2022-01-02 02:00:00", "2022-01-02 14:00:00")
+    met, rad = load_local_weather(time_bounds)
 
     params = {
         "dt_integration": np.timedelta64(5, "m"),
@@ -285,6 +327,40 @@ label_offsets = {
 }
 
 
+# Khandelwal et al. (2026), data/Khandelwal Fuel List.xlsx, Sheet1.
+# Hydrogen (mass %) and PM mass concentration (mg/sm³).
+KHANDELWAL_MASS = [
+    (14.01, 44),  # Jet A
+    (13.54, 17),  # JP 8
+    (14.33, 98),  # JP 5
+    (15.4, 12),  # ATJ
+    (14.705, 30),  # J50A50
+    (14.555, 31),  # J50H50
+    (14.267, 41),  # HSAK17
+    (13.875, 49),  # HSAK25
+    (15.192, 18),  # ASAK4
+    (14.984, 24),  # ASAK8
+    (14.516, 42),  # ASAK17
+    (14.1, 56),  # ASAK25
+]
+X_RANGE = (13.4, 15.4)
+
+
+def plot_concentration(ax, hydrogen, values, label=None):
+    """Preserve the standalone mass plot scale after excluding SAK."""
+    ax.set(xlim=X_RANGE, ylim=(0, 167.4))
+    ax.xaxis.set_major_locator(MultipleLocator(0.2))
+    # Keep the ATJ marker visible at the upper hydrogen limit.
+    return ax.scatter(hydrogen, values, color="black", marker="o", s=70,
+                      zorder=3, clip_on=False, label=label)
+
+
+def set_panel_layout(fig):
+    # Match the panel bounds measured after tight_layout in EI_France.py.
+    fig.subplots_adjust(left=0.06212, right=0.93684, bottom=0.08358,
+                        top=0.90238, wspace=0.22173)
+
+
 def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> Path:
     """Plot both calculated metrics against each fuel's hydrogen content."""
     required_columns = {"Fuel", NVPM_COLUMN, N_ICE_COLUMN}
@@ -315,10 +391,12 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
             (ax_n_ice, row[N_ICE_COLUMN]),
         ):
             ax.scatter(x_value, y_value, color=color, s=70, zorder=3)
+            align_left_of_point = ax is ax_nvpm and x_value > 15
             ax.annotate(
                 row["Fuel"],
                 (x_value, y_value),
-                xytext=label_offsets.get(row["Fuel"], (5, 4)),
+                xytext=(-5, 6) if align_left_of_point else label_offsets.get(row["Fuel"], (5, 4)),
+                ha="right" if align_left_of_point else "left",
                 textcoords="offset points",
                 fontsize=8,
             )
@@ -326,19 +404,25 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
     ax_nvpm.set(
         xlabel="Fuel hydrogen content (% by mass)",
         ylabel=NVPM_COLUMN,
-        title="Mean nvPM number emission index",
+        title="Mean nvPM number emission index and PM mass concentration",
         yscale="log",
     )
-    ax_nvpm.scatter(
+    reference = ax_nvpm.scatter(
         REFERENCE_NVPM_POINTS[:, 0],
         REFERENCE_NVPM_POINTS[:, 1],
         color="gray",
         marker="o",
         s=70,
-        label="ECLIF/NEOFUELS Data",
+        label="ECLIF Data",
         zorder=4,
     )
-    ax_nvpm.legend()
+    hydrogen, mass = zip(*KHANDELWAL_MASS)
+    ax_mass = ax_nvpm.twinx()
+    ax_mass.set_ylabel("PM Mass Concentration (mg/sm³)")
+    measured = plot_concentration(
+        ax_mass, hydrogen, mass, label="Khandelwal et al. (2026)"
+    )
+    ax_mass.legend(handles=[reference, measured], loc="upper right")
     ax_nvpm.grid(True, alpha=0.3, which="both")
 
     ax_n_ice.set(
@@ -358,12 +442,13 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
     ax_n_ice.legend()
     ax_n_ice.grid(True, alpha=0.3)
 
-    fig.tight_layout()
+    set_panel_layout(fig)
     fig.savefig(output_path, dpi=200, bbox_inches="tight")
     return output_path
 
 
 if __name__ == "__main__":
+    print(f"Running {Path(__file__).resolve()}", flush=True)
     results_df = run_fuel_batch()
     results_df.to_csv(output_path, index=False)
     print(results_df.to_string(index=False, float_format=lambda value: f"{value:.12g}"))
