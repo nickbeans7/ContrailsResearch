@@ -134,6 +134,7 @@ def load_local_weather(time_bounds: tuple[str, str]):
     """Open each ERA5 product once for all fuels, using only local files."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache = DiskCacheStore(cache_dir=str(cache_dir))
+    print(f"Weather window: {time_bounds[0]} to {time_bounds[1]} UTC", flush=True)
     print(f"Local ERA5 cache: {cache_dir}", flush=True)
     met = LocalERA5(
         time_bounds,
@@ -447,6 +448,7 @@ def plot_results(results_df: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> P
 
 
 if __name__ == "__main__":
+    print(f"Running {Path(__file__).resolve()}", flush=True)
     results_df = run_fuel_batch()
     results_df.to_csv(output_path, index=False)
     print(results_df.to_string(index=False, float_format=lambda value: f"{value:.12g}"))

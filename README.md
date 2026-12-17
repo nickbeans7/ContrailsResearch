@@ -33,3 +33,20 @@ Only MetDataRetrieval.py requests data from CDS. Both simulations read the
 same local files and stop with a list of gaps if the required hours are
 unavailable. After retrieval, run either simulation independently. Keep
 EI_France.py beside Contrail_Age_France.py for the shared loader and fuel inputs.
+
+### Import a manual CDS download offline
+
+From the repository root, supply the actual paths to one or more local downloads.
+
+```sh
+python scripts/MetDataRetrieval.py --import-files "pressure.nc" "radiation.nc"
+python scripts/MetDataRetrieval.py --check-only
+```
+
+Import mode never requests data. It writes only absent hourly files for the
+selected interval and preserves originals. Use ERA5 reanalysis on the same
+0.25° grid covering the flight and contrail evolution for both products.
+Pressure levels 200, 225, 250 and 300 hPa require t, q, u, v, w and ciwc.
+Single levels require tsr and ttr. Use hourly CDS NetCDF or ZIP containing
+NetCDF. Regular GRIB files with compatible valid times require cfgrib and
+ecCodes. If the check shows gaps, import the remaining product or hours.

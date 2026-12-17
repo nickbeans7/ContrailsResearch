@@ -233,6 +233,7 @@ def plot_results(results_df: pd.DataFrame) -> None:
 
 
 if __name__ == "__main__":
+    print(f"Running {Path(__file__).resolve()}", flush=True)
     print("Starting France contrail-age batch.", flush=True)
     results_df = run_fuel_batch()
     print(results_df.to_string(index=False, float_format=lambda value: f"{value:.12g}"))

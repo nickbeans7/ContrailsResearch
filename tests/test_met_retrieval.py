@@ -58,3 +58,30 @@ class TestRetrieval(unittest.TestCase):
             self.assertTrue(retrieval.retrieve(start, end))
             download.assert_called_once()
             self.assertEqual(len(download.call_args.args[1]), 1)
+
+    def test_manual_download(self):
+        import zipfile
+        start, end = map(retrieval.utc_hour, (retrieval.START, retrieval.END))
+        with (
+            TemporaryDirectory() as root,
+            patch.object(retrieval, "CACHE_DIR", Path(root) / "cache"),
+            patch.object(ei, "cache_dir", retrieval.CACHE_DIR),
+            patch.object(retrieval.ERA5, "download_dataset", side_effect=AssertionError),
+        ):
+            times = np.arange("2022-01-02T02", "2022-01-02T15", dtype="datetime64[h]")
+            coords = dict(valid_time=times, latitude=[45., 44.75], longitude=[-2., -1.75])
+            rad = Path(root) / "rad.nc"
+            met = Path(root) / "met.nc"
+            archive = Path(root) / "cds.zip"
+            xr.Dataset({v: (list(coords), np.ones((13, 2, 2))) for v in ("tsr", "ttr")},
+                       coords=coords).to_netcdf(rad)
+            coords["pressure_level"] = [300, 250, 225, 200]
+            xr.Dataset({v: (list(coords), np.ones((13, 2, 2, 4)))
+                        for v in ("t", "q", "u", "v", "w", "ciwc")}, coords=coords).to_netcdf(met)
+            with zipfile.ZipFile(archive, "w") as z:
+                z.write(met, "data.nc")
+            self.assertFalse(retrieval.retrieve(start, end, files=[archive]))
+            self.assertTrue(retrieval.retrieve(start, end, files=[rad]))
+            for product in age.load_weather(age.flight_date):
+                self.assertEqual(product.data.sizes["time"], 13)
+                product.data.close()
